@@ -73,3 +73,43 @@ def test_list_overdue_uses_supplied_today_and_excludes_returned_loans(service):
 
     assert service.list_overdue(date(2026, 1, 15)) == []
     assert service.list_overdue(date(2026, 1, 16)) == [active_loan]
+
+
+def test_search_books_scores_case_insensitive_title_and_author_matches():
+    books = BookRepository()
+    matches = [
+        Book("Python", "A Writer", "isbn-1"),
+        Book("Python Guide", "A Writer", "isbn-2"),
+        Book("Cooking", "Python Author", "isbn-3"),
+        Book("Cooking", "Another Writer", "isbn-4"),
+    ]
+    for book in matches:
+        books.add_book(book)
+
+    results = LibraryService(books, LoanRepository()).search_books("pYtHoN")
+
+    assert [(book.title, score) for book, score in results] == [
+        ("Python", 15),
+        ("Python Guide", 5),
+        ("Cooking", 3),
+    ]
+
+
+def test_search_books_returns_at_most_ten_ranked_results():
+    books = BookRepository()
+    for index in range(12):
+        book = Book(f"Python Guide {index}", "A Writer", f"isbn-{index}")
+        books.add_book(book)
+
+    exact_match = Book("Python", "Python Author", "exact")
+    books.add_book(exact_match)
+
+    results = LibraryService(books, LoanRepository()).search_books("python")
+
+    assert len(results) == 10
+    assert results[0] == (exact_match, 18)
+    assert all(score == 5 for _, score in results[1:])
+
+
+def test_search_books_returns_no_results_for_blank_query(service):
+    assert service.search_books("  ") == []

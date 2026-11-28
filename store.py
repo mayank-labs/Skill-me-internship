@@ -1,10 +1,13 @@
+import csv
+from pathlib import Path
+
 from models import Book, Copy, Loan
 
 
 class BookRepository:
-    def __init__(self):
-        self._books: dict[str, Book] = {}      # keyed by isbn
-        self._copies: dict[str, Copy] = {}     # keyed by copy_id
+    def __init__(self) -> None:
+        self._books: dict[str, Book] = {}
+        self._copies: dict[str, Copy] = {}
 
     def add_book(self, book: Book) -> None:
         self._books[book.isbn] = book
@@ -24,12 +27,18 @@ class BookRepository:
     def list_copies(self, isbn: str | None = None) -> list[Copy]:
         copies = self._copies.values()
         if isbn is not None:
-            copies = [c for c in copies if c.book.isbn == isbn]
+            return [copy for copy in copies if copy.book.isbn == isbn]
         return list(copies)
+
+    def find_available_copy(self, isbn: str) -> Copy | None:
+        for copy in self._copies.values():
+            if copy.book.isbn == isbn and copy.is_available:
+                return copy
+        return None
 
 
 class LoanRepository:
-    def __init__(self):
+    def __init__(self) -> None:
         self._loans: dict[int, Loan] = {}
         self._next_id = 1
 
@@ -46,3 +55,14 @@ class LoanRepository:
 
     def list(self) -> list[Loan]:
         return list(self._loans.values())
+
+
+def load_catalog() -> BookRepository:
+    books = BookRepository()
+    catalog_path = Path(__file__).with_name("catalog.csv")
+    with catalog_path.open(encoding="utf-8", newline="") as catalog:
+        for index, row in enumerate(csv.DictReader(catalog), start=1):
+            book = Book(**row)
+            books.add_book(book)
+            books.add_copy(Copy(f"copy-{index}", book))
+    return books

@@ -1,16 +1,61 @@
 # Library Lending Service
 
-In-memory domain model for lending books.
+A small FastAPI app for searching a catalog, borrowing a copy for 14 days, and
+returning it. Each app process loads one copy per book from `catalog.csv` and
+keeps its loans in memory. Restarting the server resets the loans and inventory.
 
-The library service supports checking out and returning copies, and listing
-unreturned loans past their due date with `list_overdue(today)`.
+## Run locally
 
-## Layout
-- `models.py`: dataclasses (Book, Copy, Loan)
-- `store.py`: in-memory repositories (dict-backed)
-- `library_service.py`: business rules + custom errors
-- `tests/`: pytest suite
+From the project directory, create a virtual environment on macOS or Linux
+and start the development server.
 
-## Run tests
-pip install pytest
-pytest -v
+```bash
+python3 -m venv venv
+source venv/bin/activate
+python -m pip install -r requirements.txt
+python -m uvicorn app:app --reload
+```
+
+Open the [interactive API docs](http://127.0.0.1:8000/docs) to try the endpoints.
+
+| Method | Route | What it does |
+| --- | --- | --- |
+| GET | `/books` | Lists the catalog, including each book’s ISBN. |
+| GET | `/books/search?q=algorithms` | Returns up to 10 matching books with their scores. |
+| POST | `/checkout` | Accepts an ISBN and borrower name and returns the loan. Returns 409 when no copy is available. |
+| GET | `/loans/{loan_id}` | Looks up a loan. Returns 404 for an unknown ID. |
+| POST | `/return/{loan_id}` | Returns the copy. Returns 404 for an unknown loan or 409 for a second return. |
+
+Use `GET /books?page=2&page_size=10` to fetch books 11 through 20 in catalog
+order. With either parameter supplied, the other defaults to page 1 or a page
+size of 10. Both accept positive integers. A page beyond the catalog returns
+an empty list. Plain `GET /books` returns the full catalog.
+
+For example, send this JSON to `POST /checkout`, then use the response’s
+`loan_id` to look up or return the loan.
+
+```json
+{"isbn": "9780000000001", "borrower_name": "Asha"}
+```
+
+## Search ranking
+
+Search ignores case and trims surrounding spaces. An exact title earns 10
+points, a title containing the query earns 5, and an author containing the
+query earns 3. These scores add up. Searching for `algorithms` gives
+*Algorithms* 15 points and *Introduction to Algorithms* 5. Higher scores come
+first, with ties in catalog order. A blank query returns an empty list.
+
+## Code and tests
+
+`app.py` handles HTTP requests and maps service exceptions to status codes.
+`library_service.py` handles lending, overdue loans, and ranking. The book,
+copy, and loan dataclasses live in `models.py`. The in-memory repositories and
+CSV loader live in `store.py`.
+
+Run the service and API tests from the project directory with the virtual
+environment active.
+
+```bash
+python -m pytest -v
+```
