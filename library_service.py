@@ -2,6 +2,7 @@ from datetime import date, timedelta
 from threading import Lock
 from typing import Callable
 
+from lru_cache import LRUCache
 from models import Book, Loan
 from store import BookRepository, LoanRepository
 
@@ -30,9 +31,11 @@ class LibraryService:
         books: BookRepository,
         loans: LoanRepository,
         today: Callable[[], date] = date.today,
+        search_cache: LRUCache | None = None,
     ) -> None:
         self._books = books
         self._loans = loans
+        self._search_cache = search_cache if search_cache is not None else LRUCache()
         self._today = today
         self._lending_lock = Lock()
 
@@ -50,6 +53,7 @@ class LibraryService:
             )
             self._loans.add(loan)
             copy.is_available = False
+            self._search_cache.clear()
             return loan
 
     def return_copy(self, loan_id: int) -> Loan:
@@ -60,6 +64,9 @@ class LibraryService:
 
             loan.returned = True
             loan.copy.is_available = True
+            # Close the loan before another checkout can reuse this copy.
+            self._loans.add(loan)
+            self._search_cache.clear()
             return loan
 
     def list_overdue(self, today: date) -> list[Loan]:
@@ -83,6 +90,10 @@ class LibraryService:
         if not normalized_query:
             return []
 
+        matches = self._search_cache.get_or_load(normalized_query, self._rank_books)
+        return list(matches)
+
+    def _rank_books(self, normalized_query: str) -> list[tuple[Book, int]]:
         scored_books = []
         for book in self._books.list_books():
             score = _match_score(book, normalized_query)

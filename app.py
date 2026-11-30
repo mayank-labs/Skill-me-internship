@@ -1,3 +1,7 @@
+import os
+from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
+
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -8,7 +12,9 @@ from library_service import (
     LoanNotFoundError,
     NoCopyAvailableError,
 )
+from lru_cache import LRUCache
 from models import Book, Loan
+from sqlite_store import initialize_database, repositories
 from store import LoanRepository, load_catalog
 
 
@@ -23,8 +29,31 @@ class SearchResult(BaseModel):
 
 
 def create_app() -> FastAPI:
-    app = FastAPI()
-    service = LibraryService(load_catalog(), LoanRepository())
+    backend = os.getenv("LIBRARY_BACKEND", "sqlite")
+    path = Path(os.getenv("LIBRARY_DB_PATH", Path(__file__).with_name("library.db")))
+    if backend not in {"sqlite", "memory"}:
+        raise ValueError("LIBRARY_BACKEND must be sqlite or memory")
+
+    search_cache = LRUCache()
+    memory = None
+    if backend == "memory":
+        memory = LibraryService(load_catalog(), LoanRepository(), search_cache=search_cache)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        if backend == "sqlite":
+            initialize_database(path)
+        yield
+
+    app = FastAPI(lifespan=lifespan)
+
+    @contextmanager
+    def service(write=False):
+        if memory is not None:
+            yield memory
+        else:
+            with repositories(path, write=write) as (books, loans):
+                yield LibraryService(books, loans, search_cache=search_cache)
 
     @app.exception_handler(LoanNotFoundError)
     async def missing_loan(_request: Request, error: LoanNotFoundError):
@@ -37,18 +66,21 @@ def create_app() -> FastAPI:
 
     @app.post("/checkout")
     def checkout(request: CheckoutRequest) -> Loan:
-        return service.checkout(request.isbn, request.borrower_name)
+        with service(write=True) as library:
+            return library.checkout(request.isbn, request.borrower_name)
 
     @app.post("/return/{loan_id}")
     def return_book(loan_id: int) -> Loan:
-        return service.return_copy(loan_id)
+        with service(write=True) as library:
+            return library.return_copy(loan_id)
 
     @app.get("/books")
     def get_books(
         page: int | None = Query(default=None, ge=1),
         page_size: int | None = Query(default=None, ge=1),
     ) -> list[Book]:
-        books = service.list_books()
+        with service() as library:
+            books = library.list_books()
         if page is None and page_size is None:
             return books
 
@@ -58,12 +90,18 @@ def create_app() -> FastAPI:
 
     @app.get("/books/search")
     def search_books(q: str) -> list[SearchResult]:
-        matches = service.search_books(q)
+        with service() as library:
+            matches = library.search_books(q)
         return [SearchResult(book=book, score=score) for book, score in matches]
+
+    @app.get("/stats")
+    def get_stats() -> dict[str, int]:
+        return search_cache.stats()
 
     @app.get("/loans/{loan_id}")
     def get_loan(loan_id: int) -> Loan:
-        return service.get_loan(loan_id)
+        with service() as library:
+            return library.get_loan(loan_id)
 
     return app
 

@@ -1,8 +1,10 @@
 # Library Lending Service
 
 A small FastAPI app for searching a catalog, borrowing a copy for 14 days, and
-returning it. Each app process loads one copy per book from `catalog.csv` and
-keeps its loans in memory. Restarting the server resets the loans and inventory.
+returning it. SQLite stores the catalog and loans in `library.db` across restarts.
+Startup runs `schema.sql` and seeds an empty catalog from `catalog.csv`.
+Set `LIBRARY_DB_PATH` to choose another database file. Set
+`LIBRARY_BACKEND=memory` to use a fresh in-memory catalog for each app instance.
 
 ## Run locally
 
@@ -22,6 +24,7 @@ Open the [interactive API docs](http://127.0.0.1:8000/docs) to try the endpoints
 | --- | --- | --- |
 | GET | `/books` | Lists the catalog, including each book’s ISBN. |
 | GET | `/books/search?q=algorithms` | Returns up to 10 matching books with their scores. |
+| GET | `/stats` | Returns search cache hits and misses for this app instance. |
 | POST | `/checkout` | Accepts an ISBN and borrower name and returns the loan. Returns 409 when no copy is available. |
 | GET | `/loans/{loan_id}` | Looks up a loan. Returns 404 for an unknown ID. |
 | POST | `/return/{loan_id}` | Returns the copy. Returns 404 for an unknown loan or 409 for a second return. |
@@ -45,6 +48,25 @@ points, a title containing the query earns 5, and an author containing the
 query earns 3. These scores add up. Searching for `algorithms` gives
 *Algorithms* 15 points and *Introduction to Algorithms* 5. Higher scores come
 first, with ties in catalog order. A blank query returns an empty list.
+
+Each app instance caches ranked results for up to 128 distinct queries in an
+`OrderedDict`. Searching for `Algorithms` and then `algorithms` uses the same
+entry, so the second search skips the catalog read and ranking. Each hit moves
+the entry to the most recently used position. When the cache fills, adding a
+new query evicts the least recently used entry.
+
+A successful checkout or return clears all cached results in that instance.
+The hit and miss counters at `GET /stats` accumulate across these clears and
+reset when the app restarts. Blank queries bypass the cache and both counters.
+
+## Concurrent checkouts
+
+The SQLite repositories in `sqlite_store.py` start each checkout or return
+with `BEGIN IMMEDIATE`. When two borrowers request the last copy, the first
+transaction acquires the write lock before checking availability and commits
+the loan and copy update together. The second checkout then sees the copy
+on loan and returns HTTP 409. A unique index on `loans(copy_id)` for rows
+where `returned = 0` also enforces one open loan per copy.
 
 ## Code and tests
 

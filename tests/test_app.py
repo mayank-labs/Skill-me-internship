@@ -4,8 +4,10 @@ from fastapi.testclient import TestClient
 from app import create_app
 
 
-@pytest.fixture
-def client():
+@pytest.fixture(params=["memory", "sqlite"])
+def client(request, tmp_path, monkeypatch):
+    monkeypatch.setenv("LIBRARY_BACKEND", request.param)
+    monkeypatch.setenv("LIBRARY_DB_PATH", str(tmp_path / "library.db"))
     with TestClient(create_app()) as client:
         yield client
 
@@ -62,6 +64,18 @@ def test_checkout_return_and_get_loan(client):
     assert client.post("/checkout", json=request).status_code == 200
 
 
+def test_search_cache_stats(client):
+    assert client.get("/stats").json() == {"hits": 0, "misses": 0}
+    for query in ["algorithms", " Algorithms "]:
+        assert client.get("/books/search", params={"q": query}).status_code == 200
+    assert client.get("/stats").json() == {"hits": 1, "misses": 1}
+
+    isbn = client.get("/books").json()[0]["isbn"]
+    assert client.post("/checkout", json={"isbn": isbn, "borrower_name": "Asha"}).status_code == 200
+    assert client.get("/books/search", params={"q": "algorithms"}).status_code == 200
+    assert client.get("/stats").json() == {"hits": 1, "misses": 2}
+
+
 def test_missing_loan(client):
     assert client.get("/loans/999").status_code == 404
     assert client.post("/return/999").status_code == 404
@@ -72,3 +86,21 @@ def test_checkout_when_last_copy_is_on_loan(client):
     request = {"isbn": book["isbn"], "borrower_name": "Asha"}
     assert client.post("/checkout", json=request).status_code == 200
     assert client.post("/checkout", json=request).status_code == 409
+
+
+def test_sqlite_loan_survives_restart(tmp_path, monkeypatch):
+    monkeypatch.setenv("LIBRARY_BACKEND", "sqlite")
+    monkeypatch.setenv("LIBRARY_DB_PATH", str(tmp_path / "library.db"))
+    with TestClient(create_app()) as client:
+        isbn = client.get("/books").json()[0]["isbn"]
+        request = {"isbn": isbn, "borrower_name": "Asha"}
+        loan = client.post("/checkout", json=request).json()
+
+    with TestClient(create_app()) as client:
+        assert client.get(f"/loans/{loan['loan_id']}").json() == loan
+        assert client.post("/checkout", json=request).status_code == 409
+        assert client.post(f"/return/{loan['loan_id']}").status_code == 200
+
+    with TestClient(create_app()) as client:
+        assert client.get(f"/loans/{loan['loan_id']}").json()["returned"] is True
+        assert client.post("/checkout", json=request).status_code == 200
