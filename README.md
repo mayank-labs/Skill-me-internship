@@ -6,6 +6,9 @@ Startup runs `schema.sql` and seeds an empty catalog from `catalog.csv`.
 Set `LIBRARY_DB_PATH` to choose another database file. Set
 `LIBRARY_BACKEND=memory` to use a fresh in-memory catalog for each app instance.
 
+The [2-minute 20-second walkthrough](demo/week-4-walkthrough.mp4) shows checkout,
+ranked search, duplicate imports, and the [passing push workflow](https://github.com/mayank-labs/Skill-me-internship/actions/runs/46700459588).
+
 ## Run locally
 
 From the project directory, use Python 3.13 on macOS or Linux to create a
