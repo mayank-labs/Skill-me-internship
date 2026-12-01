@@ -28,6 +28,10 @@ class LRUCache:
         with self._lock:
             self._entries.clear()
 
+    def __len__(self):
+        with self._lock:
+            return len(self._entries)
+
     def stats(self) -> dict[str, int]:
         with self._lock:
             return {"hits": self._hits, "misses": self._misses}

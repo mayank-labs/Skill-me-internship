@@ -12,6 +12,11 @@ class BookRepository:
     def add_book(self, book: Book) -> None:
         self._books[book.isbn] = book
 
+    def add_new_books(self, books: list[Book]) -> int:
+        new = {book.isbn: book for book in books if book.isbn not in self._books}
+        self._books.update(new)
+        return len(new)
+
     def get_book(self, isbn: str) -> Book | None:
         return self._books.get(isbn)
 
