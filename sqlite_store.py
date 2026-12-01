@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from contextlib import closing, contextmanager
 from datetime import date
@@ -18,6 +19,14 @@ class SqliteBookRepository:
                ON CONFLICT(isbn) DO UPDATE SET title=excluded.title, author=excluded.author""",
             (book.isbn, book.title, book.author),
         )
+
+    def add_new_books(self, books):
+        cursor = self.db.executemany(
+            """INSERT INTO books (isbn, title, author) VALUES (?, ?, ?)
+               ON CONFLICT(isbn) DO NOTHING""",
+            ((book.isbn, book.title, book.author) for book in books),
+        )
+        return cursor.rowcount
 
     def get_book(self, isbn):
         row = self.db.execute("SELECT title, author, isbn FROM books WHERE isbn=?", (isbn,)).fetchone()
@@ -113,6 +122,20 @@ def repositories(path, write=False):
                 books.add_copy(copy)
 
 
+def database_path() -> Path:
+    return Path(os.getenv("LIBRARY_DB_PATH", Path(__file__).with_name("library.db")))
+
+
+def database_reachable(path: Path) -> bool:
+    try:
+        uri = path.resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
+            db.execute("SELECT 1 FROM books LIMIT 1").fetchone()
+        return True
+    except sqlite3.Error:
+        return False
+
+
 def initialize_database(path):
     schema = Path(__file__).with_name("schema.sql").read_text()
     with closing(sqlite3.connect(path)) as db, db:
@@ -125,3 +148,7 @@ def initialize_database(path):
                 books.add_book(book)
             for copy in catalog.list_copies():
                 books.add_copy(copy)
+
+
+if __name__ == "__main__":
+    initialize_database(database_path())

@@ -37,10 +37,10 @@ class LibraryService:
         self._loans = loans
         self._search_cache = search_cache if search_cache is not None else LRUCache()
         self._today = today
-        self._lending_lock = Lock()
+        self._write_lock = Lock()
 
     def checkout(self, isbn: str, borrower_name: str) -> Loan:
-        with self._lending_lock:
+        with self._write_lock:
             copy = self._books.find_available_copy(isbn)
             if copy is None:
                 raise NoCopyAvailableError(f"No available copies for ISBN {isbn}")
@@ -57,7 +57,7 @@ class LibraryService:
             return loan
 
     def return_copy(self, loan_id: int) -> Loan:
-        with self._lending_lock:
+        with self._write_lock:
             loan = self.get_loan(loan_id)
             if loan.returned:
                 raise LoanAlreadyReturnedError(f"Loan {loan_id} was already returned")
@@ -78,6 +78,20 @@ class LibraryService:
 
     def list_books(self) -> list[Book]:
         return self._books.list_books()
+
+    def import_books(self, books: list[Book]) -> dict[str, int]:
+        seen = set()
+        unique = []
+        for book in books:
+            if book.isbn not in seen:
+                seen.add(book.isbn)
+                unique.append(book)
+
+        with self._write_lock:
+            added = self._books.add_new_books(unique)
+            if added:
+                self._search_cache.clear()
+        return {"added": added, "skipped": len(books) - added}
 
     def get_loan(self, loan_id: int) -> Loan:
         loan = self._loans.get(loan_id)
